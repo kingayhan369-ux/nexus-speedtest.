@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nexus Speedtest | تست سرعت نت</title>
+<style>
+  :root {
+    --bg: #07060f;
+    --card: rgba(255,255,255,0.06);
+    --border: rgba(255,255,255,0.12);
+    --text: #ece9ff;
+    --muted: #8d89ad;
+    --accent: #8b5cf6;
+    --cyan: #22d3ee;
+    --green: #34d399;
+    --yellow: #fbbf24;
+    --red: #f43f5e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(900px 500px at 80% -10%, #2a1463, transparent 60%), var(--bg);
+    color: var(--text);
+    font-family: 'Vazirmatn', Tahoma, sans-serif;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+  }
+  .app {
+    width: min(480px, 100%);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    padding: 28px;
+    backdrop-filter: blur(20px);
+    text-align: center;
+  }
+  header h1 { font-size: 28px; font-weight: 800; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+  .gauge { position: relative; margin: 20px auto; width: 300px; height: 300px; }
+  #speedGauge { width: 100%; height: 100%; }
+  .speed-value {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+  }
+  .speed-value span { font-size: 56px; font-weight: 800; color: var(--cyan); }
+  .speed-value small { color: var(--muted); font-size: 14px; }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    margin: 20px 0;
+  }
+  .stat {
+    background: rgba(0,0,0,0.3);
+    border-radius: 14px;
+    padding: 10px;
+    font-size: 13px;
+  }
+  .stat span { color: var(--muted); display: block; }
+  .stat b { font-size: 16px; color: var(--text); }
+  button.primary {
+    width: 100%;
+    padding: 14px;
+    border: none;
+    border-radius: 16px;
+    background: linear-gradient(135deg, var(--accent), #db2777);
+    color: #fff;
+    font-weight: 800;
+    font-size: 16px;
+    cursor: pointer;
+    box-shadow: 0 0 24px #8b5cf666;
+  }
+  button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
+  .status { margin-top: 14px; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>🚀 Nexus Speedtest</h1>
+    <p class="sub">تست سرعت، پایداری و کیفیت اتصال</p>
+  </header>
+
+  <main>
+    <div class="gauge">
+      <canvas id="speedGauge" width="300" height="300"></canvas>
+      <div class="speed-value">
+        <span id="currentSpeed">۰</span>
+        <small>Mbps</small>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><span>پینگ</span><b id="ping">—</b></div>
+      <div class="stat"><span>جیتر</span><b id="jitter">—</b></div>
+      <div class="stat"><span>پکت لاس</span><b id="loss">—</b></div>
+      <div class="stat"><span>دانلود</span><b id="download">—</b></div>
+      <div class="stat"><span>آپلود</span><b id="upload">—</b></div>
+      <div class="stat"><span>کیفیت</span><b id="quality">—</b></div>
+    </div>
+
+    <button id="startBtn" class="primary">شروع تست</button>
+    <div id="status" class="status">آماده</div>
+  </main>
+</div>
+
+<script>
+const SpeedTest = {
+  async ping(url, samples = 10) {
+    const times = [];
+    for (let i = 0; i < samples; i++) {
+      const t0 = performance.now();
+      try {
+        await fetch(url + '?t=' + Date.now(), { cache: 'no-store', mode: 'no-cors' });
+        times.push(performance.now() - t0);
+      } catch (e) {
+        times.push(null);
+      }
+    }
+    const valid = times.filter(t => t !== null);
+    const avg = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : 0;
+    const jitter = valid.length ? valid.reduce((a, b) => a + Math.abs(b - avg), 0) / valid.length : 0;
+    const loss = ((times.length - valid.length) / times.length) * 100;
+    return { ping: avg, jitter, loss };
+  },
+
+  async download(url, durationMs = 5000) {
+    const start = performance.now();
+    let bytes = 0;
+    while (performance.now() - start < durationMs) {
+      try {
+        const res = await fetch(url + '?t=' + Date.now(), { cache: 'no-store' });
+        const blob = await res.blob();
+        bytes += blob.size;
+      } catch (e) { break; }
+    }
+    const seconds = (performance.now() - start) / 1000;
+    return (bytes * 8) / seconds / 1e6;
+  },
+
+  async upload(url, sizeBytes = 1024 * 1024) {
+    const data = new Uint8Array(sizeBytes);
+    const start = performance.now();
+    try {
+      await fetch(url, { method: 'POST', body: data, cache: 'no-store' });
+    } catch (e) {}
+    const seconds = (performance.now() - start) / 1000;
+    return (sizeBytes * 8) / seconds / 1e6;
+  }
+};
+
+const UI = {
+  canvas: document.getElementById('speedGauge'),
+  ctx: null,
+  init() {
+    this.ctx = this.canvas.getContext('2d');
+    this.draw(0);
+  },
+  draw(speed) {
+    const ctx = this.ctx;
+    const w = this.canvas.width, h = this.canvas.height;
+    const cx = w / 2, cy = h / 2, r = 120;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, Math.PI * 0.75, Math.PI * 2.25);
+    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+    ctx.lineWidth = 14;
+    ctx.stroke();
+
+    const max = 100;
+    const pct = Math.min(speed / max, 1);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, Math.PI * 0.75, Math.PI * 0.75 + Math.PI * 1.5 * pct);
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#8b5cf6');
+    grad.addColorStop(1, '#22d3ee');
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 14;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  },
+  update(id, val) {
+    document.getElementById(id).textContent = val;
+  }
+};
+
+const App = {
+  running: false,
+  async start() {
+    if (this.running) return;
+    this.running = true;
+    const btn = document.getElementById('startBtn');
+    const status = document.getElementById('status');
+    btn.disabled = true;
+
+    const testUrl = 'https://speed.cloudflare.com/__down?bytes=1000000';
+    const uploadUrl = 'https://speed.cloudflare.com/__up';
+
+    status.textContent = 'در حال تست پینگ...';
+    const pingResult = await SpeedTest.ping(testUrl, 10);
+    UI.update('ping', Math.round(pingResult.ping) + ' ms');
+    UI.update('jitter', Math.round(pingResult.jitter) + ' ms');
+    UI.update('loss', pingResult.loss.toFixed(1) + '٪');
+
+    status.textContent = 'در حال تست دانلود...';
+    const dl = await SpeedTest.download(testUrl, 5000);
+    UI.update('download', dl.toFixed(1) + ' Mbps');
+    UI.draw(dl);
+    document.getElementById('currentSpeed').textContent = dl.toFixed(1);
+
+    status.textContent = 'در حال تست آپلود...';
+    const ul = await SpeedTest.upload(uploadUrl, 1024 * 1024);
+    UI.update('upload', ul.toFixed(1) + ' Mbps');
+
+    let quality = 'عالی';
+    if (pingResult.ping > 200 || pingResult.loss > 5) quality = 'ضعیف';
+    else if (pingResult.ping > 100 || pingResult.loss > 2) quality = 'متوسط';
+    UI.update('quality', quality);
+
+    status.textContent = 'تست کامل شد';
+    btn.disabled = false;
+    this.running = false;
+  }
+};
+
+document.getElementById('startBtn').addEventListener('click', () => App.start());
+UI.init();
+</script>
+</body>
+</html>
